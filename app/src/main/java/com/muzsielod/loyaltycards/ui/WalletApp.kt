@@ -138,7 +138,7 @@ fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit, onExit: ()
     var cards by remember { mutableStateOf<List<LoyaltyCard>>(emptyList()) }
     var boostCardBrightness by remember { mutableStateOf(preferences.getBoolean("boost-card-brightness", false)) }
     var page by remember { mutableStateOf(WalletPage.HOME) }
-    var sortByUsage by remember { mutableStateOf(false) }
+    var sortByUsage by remember { mutableStateOf(preferences.getBoolean("sort-by-usage", false)) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCardId by remember { mutableStateOf<String?>(null) }
     var showAddOptions by remember { mutableStateOf(false) }
@@ -286,7 +286,10 @@ fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit, onExit: ()
                     selectedCardId = card.id
                     page = WalletPage.DETAIL
                 },
-                onSortChanged = { sortByUsage = it }
+                onSortChanged = { enabled ->
+                    sortByUsage = enabled
+                    preferences.edit().putBoolean("sort-by-usage", enabled).apply()
+                }
             )
         }
 
