@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 package com.muzsielod.loyaltycards.ui
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -68,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -112,6 +115,7 @@ fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit, onExit: ()
     var language by remember { mutableStateOf(preferences.getString("language", "en") ?: "en") }
     var languageChosen by remember { mutableStateOf(preferences.getBoolean("language-chosen", false)) }
     var cards by remember { mutableStateOf<List<LoyaltyCard>>(emptyList()) }
+    var boostCardBrightness by remember { mutableStateOf(preferences.getBoolean("boost-card-brightness", false)) }
     var page by remember { mutableStateOf(WalletPage.HOME) }
     var sortByUsage by remember { mutableStateOf(false) }
     var selectedCardId by remember { mutableStateOf<String?>(null) }
@@ -121,6 +125,21 @@ fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit, onExit: ()
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     var showExitConfirmation by remember { mutableStateOf(false) }
     val t: (String) -> String = { key -> AppStrings.text(language, key) }
+
+    DisposableEffect(page, boostCardBrightness) {
+        val window = context.findActivity()?.window
+        val originalBrightness = window?.attributes?.screenBrightness
+        if (window != null && page == WalletPage.DETAIL && boostCardBrightness) {
+            window.attributes = window.attributes.apply { screenBrightness = 1f }
+        }
+        onDispose {
+            if (window != null && originalBrightness != null) {
+                window.attributes = window.attributes.apply {
+                    screenBrightness = originalBrightness
+                }
+            }
+        }
+    }
 
     BackHandler {
         when {
@@ -251,11 +270,16 @@ fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit, onExit: ()
             t = t,
             language = language,
             darkMode = darkMode,
+            boostCardBrightness = boostCardBrightness,
             onLanguageChange = {
                 language = it
                 preferences.edit().putString("language", it).apply()
             },
             onDarkModeChange = onDarkModeChange,
+            onBoostCardBrightnessChange = { enabled ->
+                boostCardBrightness = enabled
+                preferences.edit().putBoolean("boost-card-brightness", enabled).apply()
+            },
             onBack = { page = WalletPage.HOME },
             onBackup = { backupCreator.launch(t("backup_name")) },
             onShareBackup = { shareBackup() },
@@ -582,6 +606,17 @@ private fun loadCardLogo(context: Context, card: LoyaltyCard): Bitmap? {
     }
 }
 
+private fun Context.findActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        val next = current.baseContext
+        if (next === current) break
+        current = next
+    }
+    return current as? Activity
+}
+
 private fun decodeLogoBitmap(file: File): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.absolutePath, bounds)
@@ -597,8 +632,10 @@ private fun SettingsScreen(
     t: (String) -> String,
     language: String,
     darkMode: Boolean,
+    boostCardBrightness: Boolean,
     onLanguageChange: (String) -> Unit,
     onDarkModeChange: (Boolean) -> Unit,
+    onBoostCardBrightnessChange: (Boolean) -> Unit,
     onBack: () -> Unit,
     onBackup: () -> Unit,
     onShareBackup: () -> Unit,
@@ -630,13 +667,36 @@ private fun SettingsScreen(
                 Text(t("dark_mode"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Switch(checked = darkMode, onCheckedChange = onDarkModeChange)
             }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        t("boost_card_brightness"),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Switch(
+                        checked = boostCardBrightness,
+                        onCheckedChange = onBoostCardBrightnessChange
+                    )
+                }
+                Text(
+                    t("boost_card_brightness_hint"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Text(t("privacy_note"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = onBackup, modifier = Modifier.fillMaxWidth()) { Text(t("backup")) }
             OutlinedButton(onClick = onShareBackup, modifier = Modifier.fillMaxWidth()) { Text(t("share_backup")) }
             OutlinedButton(onClick = onRestore, modifier = Modifier.fillMaxWidth()) { Text(t("restore")) }
             Spacer(Modifier.height(8.dp))
             Text(t("about"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text("Loyalty Cards · 0.3.0", style = MaterialTheme.typography.bodyMedium)
+            Text("Loyalty Cards · 0.3.4", style = MaterialTheme.typography.bodyMedium)
             Text(t("license_note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

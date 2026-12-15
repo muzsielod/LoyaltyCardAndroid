@@ -13,8 +13,8 @@ android {
         applicationId = "com.muzsielod.loyaltycards"
         minSdk = 24
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.3.3"
+        versionCode = 7
+        versionName = "0.3.4"
         ndk {
             // The app is for Android phones; omit emulator-only x86 binaries from the APK.
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
