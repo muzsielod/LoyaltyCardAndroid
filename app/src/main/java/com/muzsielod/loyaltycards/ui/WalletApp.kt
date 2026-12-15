@@ -106,6 +106,25 @@ import java.util.UUID
 
 private enum class WalletPage { HOME, SETTINGS, DETAIL, SCANNER }
 
+private val barcodeFormatOptions = listOf(
+    "QR_CODE" to "QR Code",
+    "CODE_128" to "Code 128",
+    "CODE_39" to "Code 39",
+    "CODE_93" to "Code 93",
+    "CODABAR" to "Codabar",
+    "EAN_13" to "EAN-13",
+    "EAN_8" to "EAN-8",
+    "ITF" to "ITF",
+    "UPC_A" to "UPC-A",
+    "UPC_E" to "UPC-E",
+    "PDF_417" to "PDF417",
+    "AZTEC" to "Aztec",
+    "DATA_MATRIX" to "Data Matrix"
+)
+
+private fun barcodeFormatLabel(format: String): String =
+    barcodeFormatOptions.firstOrNull { it.first == format }?.second ?: "Code 128"
+
 @Composable
 fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit, onExit: () -> Unit) {
     val context = LocalContext.current
@@ -784,6 +803,7 @@ private fun AddEditCardDialog(
     var name by remember(card?.id) { mutableStateOf(card?.name.orEmpty()) }
     var barcode by remember(card?.id) { mutableStateOf(card?.barcodeValue.orEmpty()) }
     var format by remember(card?.id) { mutableStateOf(card?.barcodeFormat ?: "CODE_128") }
+    var formatMenuExpanded by remember(card?.id) { mutableStateOf(false) }
     var colorArgb by remember(card?.id) { mutableStateOf(card?.colorArgb ?: BrandCatalog.DEFAULT_COLOR) }
     var logoFile by remember(card?.id) { mutableStateOf(card?.logoFile) }
     var logoError by remember(card?.id) { mutableStateOf(false) }
@@ -881,6 +901,43 @@ private fun AddEditCardDialog(
                     label = { Text(t("card_code")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
+                )
+
+                ExposedDropdownMenuBox(
+                    expanded = formatMenuExpanded,
+                    onExpandedChange = { formatMenuExpanded = it }
+                ) {
+                    OutlinedTextField(
+                        value = barcodeFormatLabel(format),
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(t("code_format")) },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = formatMenuExpanded)
+                        },
+                        modifier = Modifier.fillMaxWidth().menuAnchor(
+                            ExposedDropdownMenuAnchorType.PrimaryNotEditable
+                        )
+                    )
+                    ExposedDropdownMenu(
+                        expanded = formatMenuExpanded,
+                        onDismissRequest = { formatMenuExpanded = false }
+                    ) {
+                        barcodeFormatOptions.forEach { (value, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    format = value
+                                    formatMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+                Text(
+                    t("format_detected_hint"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 OutlinedButton(onClick = { onScan(createDraft()) }, modifier = Modifier.fillMaxWidth()) {
