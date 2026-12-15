@@ -2,10 +2,13 @@
 package com.muzsielod.loyaltycards.ui
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +65,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,6 +79,8 @@ import com.muzsielod.loyaltycards.scanner.ImageImportProcessor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.runtime.produceState
+import java.io.File
 import java.util.UUID
 
 private enum class WalletPage { HOME, SETTINGS, DETAIL, SCANNER }
@@ -526,6 +533,16 @@ private fun CardDetailScreen(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val context = LocalContext.current
+    val importedImage by produceState<Bitmap?>(initialValue = null, card.imageFile) {
+        value = withContext(Dispatchers.IO) {
+            val name = card.imageFile?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,120}")) }
+            val image = name?.let { File(context.filesDir, "card-images/$it") }
+            if (image?.isFile == true) runCatching { BitmapFactory.decodeFile(image.absolutePath) }.getOrNull()
+            else null
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -554,6 +571,14 @@ private fun CardDetailScreen(
                     Spacer(Modifier.height(36.dp))
                     Text(card.barcodeValue.takeLast(4), color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelLarge)
                 }
+            }
+            importedImage?.let { bitmap ->
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = card.name,
+                    modifier = Modifier.fillMaxWidth().height(220.dp),
+                    contentScale = ContentScale.Fit
+                )
             }
             if (card.barcodeValue.isNotBlank()) {
                 Surface(
