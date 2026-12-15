@@ -269,12 +269,8 @@ fun WalletApp() {
             permissionText = t("camera_permission"),
             allowText = t("allow_camera"),
             onResult = { value, format ->
-                editorCard = LoyaltyCard(
-                    name = "",
-                    brand = "",
-                    barcodeValue = value,
-                    barcodeFormat = format
-                )
+                val base = editorCard ?: LoyaltyCard(name = "", brand = "")
+                editorCard = base.copy(barcodeValue = value, barcodeFormat = format)
                 showEditor = true
                 page = WalletPage.HOME
             },
@@ -336,7 +332,8 @@ fun WalletApp() {
                 showEditor = false
                 editorCard = null
             },
-            onScan = {
+            onScan = { draft ->
+                editorCard = draft
                 showEditor = false
                 page = WalletPage.SCANNER
             }
@@ -621,7 +618,7 @@ private fun AddEditCardDialog(
     t: (String) -> String,
     onDismiss: () -> Unit,
     onSave: (LoyaltyCard) -> Unit,
-    onScan: () -> Unit
+    onScan: (LoyaltyCard) -> Unit
 ) {
     var name by remember(card?.id) { mutableStateOf(card?.name.orEmpty()) }
     var brand by remember(card?.id) { mutableStateOf(card?.brand.orEmpty()) }
@@ -661,7 +658,25 @@ private fun AddEditCardDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedButton(onClick = onScan, modifier = Modifier.fillMaxWidth()) { Text(t("scan_card")) }
+                OutlinedButton(
+                    onClick = {
+                        onScan(
+                            LoyaltyCard(
+                                id = card?.id ?: UUID.randomUUID().toString(),
+                                name = name.trim(),
+                                brand = brand.trim(),
+                                barcodeValue = barcode.trim(),
+                                barcodeFormat = format,
+                                colorArgb = colorArgb,
+                                usageCount = card?.usageCount ?: 0,
+                                createdAt = card?.createdAt ?: System.currentTimeMillis(),
+                                lastOpenedAt = card?.lastOpenedAt ?: 0L,
+                                imageFile = card?.imageFile
+                            )
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(t("scan_card")) }
                 Text(t("color"), style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                     BrandCatalog.colors().forEach { color ->
