@@ -478,6 +478,7 @@ private fun HomeScreen(
 
 @Composable
 private fun LoyaltyCardTile(card: LoyaltyCard, onClick: () -> Unit) {
+    val textColor = cardTextColor(card)
     Card(
         modifier = Modifier.fillMaxWidth().aspectRatio(1.55f).clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
@@ -496,17 +497,35 @@ private fun LoyaltyCardTile(card: LoyaltyCard, onClick: () -> Unit) {
             ) {
                 Text(
                     card.barcodeValue.takeLast(4).padStart(if (card.barcodeValue.isBlank()) 0 else 4, '•'),
-                    color = Color.White.copy(alpha = 0.9f),
+                    color = textColor.copy(alpha = 0.9f),
                     style = MaterialTheme.typography.labelMedium
                 )
-                Text(card.usageCount.toString(), color = Color.White.copy(alpha = 0.86f), style = MaterialTheme.typography.labelSmall)
+                Text(card.usageCount.toString(), color = textColor.copy(alpha = 0.86f), style = MaterialTheme.typography.labelSmall)
             }
         }
     }
 }
 
+private fun cardTextColor(card: LoyaltyCard): Color {
+    val argb = card.colorArgb.toInt()
+
+    fun linearChannel(shift: Int): Double {
+        val channel = ((argb ushr shift) and 0xFF) / 255.0
+        return if (channel <= 0.04045) channel / 12.92
+        else Math.pow((channel + 0.055) / 1.055, 2.4)
+    }
+
+    val luminance = 0.2126 * linearChannel(16) +
+        0.7152 * linearChannel(8) +
+        0.0722 * linearChannel(0)
+
+    // Dark text remains legible on white, yellow and other light card colours.
+    return if (luminance > 0.21) Color(0xFF202124) else Color.White
+}
+
 @Composable
 private fun CardFace(card: LoyaltyCard, modifier: Modifier = Modifier, compact: Boolean) {
+    val textColor = cardTextColor(card)
     val context = LocalContext.current
     val logoBitmap by produceState<Bitmap?>(null, card.logoFile, card.name) {
         value = withContext(Dispatchers.IO) { runCatching { loadCardLogo(context, card) }.getOrNull() }
@@ -520,7 +539,7 @@ private fun CardFace(card: LoyaltyCard, modifier: Modifier = Modifier, compact: 
         if (logoBitmap != null) {
             Text(
                 card.name,
-                color = Color.White,
+                color = textColor,
                 style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -537,7 +556,7 @@ private fun CardFace(card: LoyaltyCard, modifier: Modifier = Modifier, compact: 
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     card.name,
-                    color = Color.White,
+                    color = textColor,
                     style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge,
                     fontSize = if (compact) 25.sp else 34.sp,
                     fontWeight = FontWeight.Bold,
@@ -646,7 +665,7 @@ private fun CardDetailScreen(card: LoyaltyCard, t: (String) -> String, onBack: (
             Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = Color(card.colorArgb.toInt())) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     CardFace(card, Modifier.fillMaxWidth().height(190.dp), compact = false)
-                    Text(card.barcodeValue.takeLast(4), color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelLarge, modifier = Modifier.align(Alignment.CenterHorizontally))
+                    Text(card.barcodeValue.takeLast(4), color = cardTextColor(card).copy(alpha = 0.9f), style = MaterialTheme.typography.labelLarge, modifier = Modifier.align(Alignment.CenterHorizontally))
                 }
             }
             if (card.barcodeValue.isNotBlank()) {
