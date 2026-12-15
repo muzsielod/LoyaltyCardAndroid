@@ -42,6 +42,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -137,6 +139,7 @@ fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit, onExit: ()
     var boostCardBrightness by remember { mutableStateOf(preferences.getBoolean("boost-card-brightness", false)) }
     var page by remember { mutableStateOf(WalletPage.HOME) }
     var sortByUsage by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     var selectedCardId by remember { mutableStateOf<String?>(null) }
     var showAddOptions by remember { mutableStateOf(false) }
     var showEditor by remember { mutableStateOf(false) }
@@ -268,7 +271,9 @@ fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit, onExit: ()
             HomeScreen(
                 cards = ordered,
                 sortByUsage = sortByUsage,
+                searchQuery = searchQuery,
                 t = t,
+                onSearchQueryChange = { searchQuery = it },
                 onSettings = { page = WalletPage.SETTINGS },
                 onAdd = { showAddOptions = true },
                 onCardClick = { card ->
@@ -454,12 +459,22 @@ fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit, onExit: ()
 private fun HomeScreen(
     cards: List<LoyaltyCard>,
     sortByUsage: Boolean,
+    searchQuery: String,
     t: (String) -> String,
+    onSearchQueryChange: (String) -> Unit,
     onSettings: () -> Unit,
     onAdd: () -> Unit,
     onCardClick: (LoyaltyCard) -> Unit,
     onSortChanged: (Boolean) -> Unit
 ) {
+    val normalizedQuery = searchQuery.trim()
+    val filteredCards = remember(cards, normalizedQuery) {
+        if (normalizedQuery.isBlank()) cards
+        else cards.filter { card ->
+            card.name.contains(normalizedQuery, ignoreCase = true) ||
+                card.barcodeValue.contains(normalizedQuery, ignoreCase = true)
+        }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -478,6 +493,25 @@ private fun HomeScreen(
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            if (cards.isNotEmpty()) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    placeholder = { Text(t("search_cards")) },
+                    leadingIcon = {
+                        Icon(Icons.Default.Search, contentDescription = t("search_cards"))
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(onClick = { onSearchQueryChange("") }) {
+                                Icon(Icons.Default.Close, contentDescription = t("clear_search"))
+                            }
+                        }
+                    },
+                    singleLine = true
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -502,6 +536,20 @@ private fun HomeScreen(
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = onAdd) { Text(t("add_card")) }
                 }
+            } else if (filteredCards.isEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(12.dp))
+                    Text(t("no_search_results"), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(onClick = { onSearchQueryChange("") }) {
+                        Text(t("clear_search"))
+                    }
+                }
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 155.dp),
@@ -510,7 +558,7 @@ private fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(cards, key = { it.id }) { card ->
+                    items(filteredCards, key = { it.id }) { card ->
                         LoyaltyCardTile(card = card, onClick = { onCardClick(card) })
                     }
                 }
@@ -529,22 +577,9 @@ private fun LoyaltyCardTile(card: LoyaltyCard, onClick: () -> Unit) {
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(14.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier.fillMaxSize().padding(14.dp)
         ) {
-            CardFace(card, Modifier.weight(1f).fillMaxWidth(), compact = true)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    card.barcodeValue.takeLast(4).padStart(if (card.barcodeValue.isBlank()) 0 else 4, '•'),
-                    color = textColor.copy(alpha = 0.9f),
-                    style = MaterialTheme.typography.labelMedium
-                )
-                Text(card.usageCount.toString(), color = textColor.copy(alpha = 0.86f), style = MaterialTheme.typography.labelSmall)
-            }
+            CardFace(card, Modifier.fillMaxSize(), compact = true)
         }
     }
 }
@@ -744,7 +779,6 @@ private fun CardDetailScreen(card: LoyaltyCard, t: (String) -> String, onBack: (
             Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = Color(card.colorArgb.toInt())) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     CardFace(card, Modifier.fillMaxWidth().height(190.dp), compact = false)
-                    Text(card.barcodeValue.takeLast(4), color = cardTextColor(card).copy(alpha = 0.9f), style = MaterialTheme.typography.labelLarge, modifier = Modifier.align(Alignment.CenterHorizontally))
                 }
             }
             if (card.barcodeValue.isNotBlank()) {
@@ -758,7 +792,6 @@ private fun CardDetailScreen(card: LoyaltyCard, t: (String) -> String, onBack: (
             } else {
                 Text(t("code_not_found"), color = MaterialTheme.colorScheme.error)
             }
-            Text(t("opened_times").format(card.usageCount), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.Edit, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
