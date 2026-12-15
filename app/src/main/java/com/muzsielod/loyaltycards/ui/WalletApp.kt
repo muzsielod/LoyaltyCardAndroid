@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 package com.muzsielod.loyaltycards.ui
 
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -79,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
 import com.caverock.androidsvg.SVG
 import com.muzsielod.loyaltycards.data.BrandCatalog
 import com.muzsielod.loyaltycards.data.CardStore
@@ -110,6 +114,12 @@ fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     val t: (String) -> String = { key -> AppStrings.text(language, key) }
 
+    BackHandler(enabled = page == WalletPage.SCANNER) {
+        page = WalletPage.HOME
+        showEditor = false
+        editorCard = null
+    }
+
     LaunchedEffect(Unit) {
         cards = withContext(Dispatchers.IO) { store.load() }
     }
@@ -117,6 +127,33 @@ fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
     fun persist(updated: List<LoyaltyCard>) {
         cards = updated
         scope.launch { withContext(Dispatchers.IO) { store.save(updated) } }
+    }
+
+    fun shareBackup() {
+        scope.launch {
+            runCatching {
+                val backupFile = withContext(Dispatchers.IO) {
+                    val directory = File(context.cacheDir, "shared-backups").apply { mkdirs() }
+                    File(directory, "loyalty-cards-${System.currentTimeMillis()}.zip").also {
+                        store.exportBackupFile(it, cards)
+                    }
+                }
+                val contentUri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    backupFile
+                )
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/zip"
+                    putExtra(Intent.EXTRA_STREAM, contentUri)
+                    clipData = ClipData.newUri(context.contentResolver, "Loyalty card backup", contentUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(sendIntent, t("share_backup")))
+            }.onFailure {
+                Toast.makeText(context, it.message ?: "Could not share backup", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     val backupCreator = rememberLauncherForActivityResult(
@@ -200,6 +237,7 @@ fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
             onDarkModeChange = onDarkModeChange,
             onBack = { page = WalletPage.HOME },
             onBackup = { backupCreator.launch(t("backup_name")) },
+            onShareBackup = { shareBackup() },
             onRestore = { backupPicker.launch(arrayOf("application/zip", "application/octet-stream")) }
         )
 
@@ -233,7 +271,11 @@ fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
                 showEditor = true
                 page = WalletPage.HOME
             },
-            onClose = { page = WalletPage.HOME }
+            onClose = {
+                page = WalletPage.HOME
+                showEditor = false
+                editorCard = null
+            }
         )
     }
 
@@ -493,6 +535,7 @@ private fun SettingsScreen(
     onDarkModeChange: (Boolean) -> Unit,
     onBack: () -> Unit,
     onBackup: () -> Unit,
+    onShareBackup: () -> Unit,
     onRestore: () -> Unit
 ) {
     Scaffold(
@@ -523,10 +566,11 @@ private fun SettingsScreen(
             }
             Text(t("privacy_note"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = onBackup, modifier = Modifier.fillMaxWidth()) { Text(t("backup")) }
+            OutlinedButton(onClick = onShareBackup, modifier = Modifier.fillMaxWidth()) { Text(t("share_backup")) }
             OutlinedButton(onClick = onRestore, modifier = Modifier.fillMaxWidth()) { Text(t("restore")) }
             Spacer(Modifier.height(8.dp))
             Text(t("about"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text("Loyalty Cards · 0.2.0", style = MaterialTheme.typography.bodyMedium)
+            Text("Loyalty Cards · 0.3.0", style = MaterialTheme.typography.bodyMedium)
             Text(t("license_note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -655,30 +699,53 @@ private fun AddEditCardDialog(
         title = { Text(if (card == null) t("enter_card_code") else t("edit")) },
         text = {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { value ->
-                        name = value
-                        BrandCatalog.forName(value)?.let { style -> colorArgb = style.colorArgb }
-                    },
-                    label = { Text(t("card_name")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                val matchingBrands = remember(name) {
+                    if (name.isBlank()) emptyList()
+                    else BrandCatalog.romanianBrands.filter { brand ->
+                        brand.name.contains(name.trim(), ignoreCase = true) ||
+                            brand.aliases.any { it.contains(name.trim(), ignoreCase = true) }
+                    }.take(8)
+                }
+                var brandMenuExpanded by remember(card?.id) { mutableStateOf(false) }
 
-                Text(t("popular_brands"), style = MaterialTheme.typography.labelLarge)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(BrandCatalog.romanianBrands, key = { it.name }) { brand ->
-                        FilterChip(
-                            selected = name.equals(brand.name, ignoreCase = true),
-                            onClick = {
-                                name = brand.name
-                                colorArgb = brand.colorArgb
-                                logoFile?.takeIf { it != card?.logoFile }?.let(onDeleteLogo)
-                                logoFile = null
-                            },
-                            label = { Text(brand.name) }
+                ExposedDropdownMenuBox(
+                    expanded = brandMenuExpanded && matchingBrands.isNotEmpty(),
+                    onExpandedChange = { brandMenuExpanded = it }
+                ) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { value ->
+                            name = value
+                            brandMenuExpanded = true
+                            BrandCatalog.forName(value)?.let { style -> colorArgb = style.colorArgb }
+                        },
+                        label = { Text(t("card_name")) },
+                        singleLine = true,
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(
+                                expanded = brandMenuExpanded && matchingBrands.isNotEmpty()
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().menuAnchor(
+                            ExposedDropdownMenuAnchorType.PrimaryEditable
                         )
+                    )
+                    ExposedDropdownMenu(
+                        expanded = brandMenuExpanded && matchingBrands.isNotEmpty(),
+                        onDismissRequest = { brandMenuExpanded = false }
+                    ) {
+                        matchingBrands.forEach { brand ->
+                            DropdownMenuItem(
+                                text = { Text(brand.name) },
+                                onClick = {
+                                    name = brand.name
+                                    colorArgb = brand.colorArgb
+                                    logoFile?.takeIf { it != card?.logoFile }?.let(onDeleteLogo)
+                                    logoFile = null
+                                    brandMenuExpanded = false
+                                }
+                            )
+                        }
                     }
                 }
 

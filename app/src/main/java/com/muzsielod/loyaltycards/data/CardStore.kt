@@ -9,6 +9,8 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStream
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -85,6 +87,15 @@ class CardStore(private val context: Context) {
     fun exportBackup(destination: Uri, cards: List<LoyaltyCard>) {
         val output = context.contentResolver.openOutputStream(destination, "wt")
             ?: error("Cannot open the selected backup destination.")
+        writeBackup(output, cards)
+    }
+
+    fun exportBackupFile(destination: File, cards: List<LoyaltyCard>) {
+        destination.parentFile?.mkdirs()
+        FileOutputStream(destination).use { output -> writeBackup(output, cards) }
+    }
+
+    private fun writeBackup(output: OutputStream, cards: List<LoyaltyCard>) {
         ZipOutputStream(BufferedOutputStream(output)).use { zip ->
             val json = JSONArray()
             cards.forEach { json.put(it.toJson()) }

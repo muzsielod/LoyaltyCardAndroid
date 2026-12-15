@@ -13,8 +13,12 @@ android {
         applicationId = "com.muzsielod.loyaltycards"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
+        ndk {
+            // The app is for Android phones; omit emulator-only x86 binaries from the APK.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     if (persistentDebugKeystore != null) {
@@ -28,7 +32,16 @@ android {
         }
     }
 
+
     buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
         getByName("debug") {
             if (persistentDebugKeystore != null) {
                 signingConfig = signingConfigs.getByName("persistentDebug")
@@ -64,7 +77,7 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.compose.material:material-icons-core")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     implementation("androidx.camera:camera-camera2:1.7.0")
