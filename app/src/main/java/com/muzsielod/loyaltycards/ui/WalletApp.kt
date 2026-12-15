@@ -87,6 +87,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import com.muzsielod.loyaltycards.R
 import androidx.core.content.FileProvider
 import com.caverock.androidsvg.SVG
 import com.muzsielod.loyaltycards.data.BrandCatalog
@@ -102,7 +104,7 @@ import java.util.UUID
 private enum class WalletPage { HOME, SETTINGS, DETAIL, SCANNER }
 
 @Composable
-fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
+fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit, onExit: () -> Unit) {
     val context = LocalContext.current
     val store = remember { CardStore(context.applicationContext) }
     val preferences = remember { context.getSharedPreferences("wallet-settings", Context.MODE_PRIVATE) }
@@ -117,12 +119,26 @@ fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
     var showEditor by remember { mutableStateOf(false) }
     var editorCard by remember { mutableStateOf<LoyaltyCard?>(null) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
+    var showExitConfirmation by remember { mutableStateOf(false) }
     val t: (String) -> String = { key -> AppStrings.text(language, key) }
 
-    BackHandler(enabled = page == WalletPage.SCANNER) {
-        page = WalletPage.HOME
-        showEditor = false
-        editorCard = null
+    BackHandler {
+        when {
+            showExitConfirmation -> showExitConfirmation = false
+            showDeleteConfirmation -> showDeleteConfirmation = false
+            showEditor -> {
+                showEditor = false
+                editorCard = null
+            }
+            showAddOptions -> showAddOptions = false
+            page == WalletPage.SCANNER -> {
+                page = WalletPage.HOME
+                showEditor = false
+                editorCard = null
+            }
+            page != WalletPage.HOME -> page = WalletPage.HOME
+            else -> showExitConfirmation = true
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -359,6 +375,32 @@ fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirmation = false }) { Text(t("cancel")) }
+            }
+        )
+    }
+
+    if (showExitConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showExitConfirmation = false },
+            icon = {
+                Icon(
+                    painter = painterResource(R.drawable.ic_exit_to_app),
+                    contentDescription = null
+                )
+            },
+            title = { Text(t("exit_question")) },
+            confirmButton = {
+                Button(onClick = {
+                    showExitConfirmation = false
+                    onExit()
+                }) {
+                    Text(t("yes"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExitConfirmation = false }) {
+                    Text(t("no"))
+                }
             }
         )
     }
