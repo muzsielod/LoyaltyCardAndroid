@@ -444,7 +444,7 @@ private fun LoyaltyCardTile(card: LoyaltyCard, onClick: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().aspectRatio(1.55f).clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(card.colorArgb)),
+        colors = CardDefaults.cardColors(containerColor = Color(card.colorArgb.toInt())),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
@@ -545,7 +545,7 @@ private fun CardDetailScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = Color(card.colorArgb)) {
+            Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = Color(card.colorArgb.toInt())) {
                 Column(modifier = Modifier.padding(22.dp)) {
                     Text(card.brand.ifBlank { card.name }, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     if (card.brand.isNotBlank() && card.name != card.brand) {
@@ -684,7 +684,7 @@ private fun AddEditCardDialog(
                             modifier = Modifier
                                 .size(28.dp)
                                 .clip(CircleShape)
-                                .background(Color(color))
+                                .background(Color(color.toInt()))
                                 .clickable { colorArgb = color }
                         )
                     }
