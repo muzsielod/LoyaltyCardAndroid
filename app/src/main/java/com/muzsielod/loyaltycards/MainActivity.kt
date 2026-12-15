@@ -26,7 +26,8 @@ class MainActivity : ComponentActivity() {
                     onDarkModeChange = { enabled ->
                         darkTheme = enabled
                         preferences.edit().putBoolean("dark-mode", enabled).apply()
-                    }
+                    },
+                    onExit = { finish() }
                 )
             }
         }
