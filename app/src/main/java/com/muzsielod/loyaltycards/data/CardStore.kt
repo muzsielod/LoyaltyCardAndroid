@@ -2,12 +2,14 @@
 package com.muzsielod.loyaltycards.data
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import org.json.JSONArray
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -15,6 +17,7 @@ import java.util.zip.ZipOutputStream
 class CardStore(private val context: Context) {
     private val cardsFile = File(context.filesDir, "loyalty-cards.json")
     private val imagesDir = File(context.filesDir, "card-images").apply { mkdirs() }
+    private val logosDir = File(context.filesDir, "card-logos").apply { mkdirs() }
 
     fun load(): List<LoyaltyCard> = runCatching {
         if (!cardsFile.exists()) return emptyList()
@@ -37,6 +40,7 @@ class CardStore(private val context: Context) {
         }
     }
 
+    /** Legacy image-copy helper retained for old 0.1 imports and backup compatibility. */
     fun copyImage(uri: Uri, cardId: String): String? = runCatching {
         val target = File(imagesDir, "$cardId.img")
         context.contentResolver.openInputStream(uri)?.use { input ->
@@ -45,9 +49,37 @@ class CardStore(private val context: Context) {
         target.name
     }.getOrNull()
 
+    fun copyLogo(uri: Uri): String? = runCatching {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                require(total <= 8 * 1024 * 1024) { "Logo image is too large (maximum 8 MB)." }
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        } ?: return null
+
+        require(BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) {
+            "Please choose a PNG, JPEG, or WebP logo image."
+        }
+        val name = "logo-" + UUID.randomUUID().toString() + ".img"
+        File(logosDir, name).writeBytes(bytes)
+        name
+    }.getOrNull()
+
     fun deleteImage(imageFile: String?) {
         val safeName = imageFile?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,120}")) } ?: return
         File(imagesDir, safeName).delete()
+    }
+
+    fun deleteLogo(logoFile: String?) {
+        val safeName = logoFile?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,120}")) } ?: return
+        File(logosDir, safeName).delete()
     }
 
     fun exportBackup(destination: Uri, cards: List<LoyaltyCard>) {
@@ -61,11 +93,21 @@ class CardStore(private val context: Context) {
             zip.closeEntry()
 
             cards.mapNotNull { it.imageFile }.distinct().forEach { imageName ->
-                if (!imageName.matches(Regex("[A-Za-z0-9._-]{1,120}"))) return@forEach
+                if (!isSafeName(imageName)) return@forEach
                 val image = File(imagesDir, imageName)
                 if (image.isFile) {
                     zip.putNextEntry(ZipEntry("images/$imageName"))
                     image.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
+            }
+
+            cards.mapNotNull { it.logoFile }.distinct().forEach { logoName ->
+                if (!isSafeName(logoName)) return@forEach
+                val logo = File(logosDir, logoName)
+                if (logo.isFile) {
+                    zip.putNextEntry(ZipEntry("logos/$logoName"))
+                    logo.inputStream().use { it.copyTo(zip) }
                     zip.closeEntry()
                 }
             }
@@ -77,24 +119,30 @@ class CardStore(private val context: Context) {
             ?: error("Cannot open the selected backup.")
         var cardsJson: String? = null
         val restoredImages = mutableSetOf<String>()
+        val restoredLogos = mutableSetOf<String>()
 
         ZipInputStream(BufferedInputStream(input)).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 when {
                     entry.name == "cards.json" -> {
-                        val bytes = zip.readBytes()
-                        require(bytes.size <= 5 * 1024 * 1024) { "Backup data is too large." }
+                        val bytes = zip.readBoundedBytes(5 * 1024 * 1024)
                         cardsJson = bytes.toString(Charsets.UTF_8)
                     }
                     entry.name.startsWith("images/") -> {
                         val name = entry.name.removePrefix("images/")
-                        if (name.matches(Regex("[A-Za-z0-9._-]{1,120}"))) {
-                            val bytes = ByteArrayOutputStream().also { zip.copyTo(it) }.toByteArray()
-                            if (bytes.size <= 20 * 1024 * 1024) {
-                                File(imagesDir, name).writeBytes(bytes)
-                                restoredImages += name
-                            }
+                        if (isSafeName(name)) {
+                            val bytes = zip.readBoundedBytes(20 * 1024 * 1024)
+                            File(imagesDir, name).writeBytes(bytes)
+                            restoredImages += name
+                        }
+                    }
+                    entry.name.startsWith("logos/") -> {
+                        val name = entry.name.removePrefix("logos/")
+                        if (isSafeName(name)) {
+                            val bytes = zip.readBoundedBytes(8 * 1024 * 1024)
+                            File(logosDir, name).writeBytes(bytes)
+                            restoredLogos += name
                         }
                     }
                 }
@@ -107,8 +155,34 @@ class CardStore(private val context: Context) {
         return buildList {
             for (index in 0 until array.length()) {
                 val card = LoyaltyCard.fromJson(array.getJSONObject(index))
-                add(card.copy(imageFile = card.imageFile?.takeIf { it in restoredImages || File(imagesDir, it).exists() }))
+                add(
+                    card.copy(
+                        imageFile = card.imageFile?.takeIf {
+                            it in restoredImages || (isSafeName(it) && File(imagesDir, it).exists())
+                        },
+                        logoFile = card.logoFile?.takeIf {
+                            it in restoredLogos || (isSafeName(it) && File(logosDir, it).exists())
+                        }
+                    )
+                )
             }
         }
+    }
+
+    private fun isSafeName(name: String): Boolean =
+        name.matches(Regex("[A-Za-z0-9._-]{1,120}"))
+
+    private fun ZipInputStream.readBoundedBytes(maxBytes: Int): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val count = read(buffer)
+            if (count < 0) break
+            total += count
+            require(total <= maxBytes) { "Backup entry is too large." }
+            output.write(buffer, 0, count)
+        }
+        return output.toByteArray()
     }
 }

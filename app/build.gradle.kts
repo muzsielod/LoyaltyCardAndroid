@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val persistentDebugKeystore = System.getenv("LOYALTY_DEBUG_KEYSTORE")?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "com.muzsielod.loyaltycards"
     compileSdk = 37
@@ -11,8 +13,27 @@ android {
         applicationId = "com.muzsielod.loyaltycards"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+    }
+
+    if (persistentDebugKeystore != null) {
+        signingConfigs {
+            create("persistentDebug") {
+                storeFile = file(persistentDebugKeystore)
+                storePassword = System.getenv("LOYALTY_DEBUG_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("LOYALTY_DEBUG_KEY_ALIAS") ?: "loyalty-debug"
+                keyPassword = System.getenv("LOYALTY_DEBUG_KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            if (persistentDebugKeystore != null) {
+                signingConfig = signingConfigs.getByName("persistentDebug")
+            }
+        }
     }
 
     buildFeatures {
@@ -50,9 +71,10 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.7.0")
     implementation("androidx.camera:camera-view:1.7.0")
 
-    // Bundled models: first-run scanning works offline and does not wait for a Play Services download.
+    // Bundled barcode model: recognition stays on-device.
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
-    implementation("com.google.mlkit:text-recognition:16.0.1")
-
     implementation("com.google.zxing:core:3.5.3")
+
+    // Local retailer SVG logos; no logo network requests or external service.
+    implementation("com.caverock:androidsvg-aar:1.4")
 }

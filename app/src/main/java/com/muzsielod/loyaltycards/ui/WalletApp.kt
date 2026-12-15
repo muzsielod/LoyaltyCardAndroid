@@ -4,12 +4,14 @@ package com.muzsielod.loyaltycards.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,9 +26,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +55,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -58,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -68,30 +74,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import com.caverock.androidsvg.SVG
 import com.muzsielod.loyaltycards.data.BrandCatalog
 import com.muzsielod.loyaltycards.data.CardStore
 import com.muzsielod.loyaltycards.data.LoyaltyCard
 import com.muzsielod.loyaltycards.scanner.BarcodeScannerScreen
-import com.muzsielod.loyaltycards.scanner.ImageImportProcessor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.compose.runtime.produceState
 import java.io.File
 import java.util.UUID
 
 private enum class WalletPage { HOME, SETTINGS, DETAIL, SCANNER }
 
 @Composable
-fun WalletApp() {
+fun WalletApp(darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
     val context = LocalContext.current
     val store = remember { CardStore(context.applicationContext) }
     val preferences = remember { context.getSharedPreferences("wallet-settings", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
-
     var language by remember { mutableStateOf(preferences.getString("language", "en") ?: "en") }
     var languageChosen by remember { mutableStateOf(preferences.getBoolean("language-chosen", false)) }
     var cards by remember { mutableStateOf<List<LoyaltyCard>>(emptyList()) }
@@ -102,7 +108,6 @@ fun WalletApp() {
     var showEditor by remember { mutableStateOf(false) }
     var editorCard by remember { mutableStateOf<LoyaltyCard?>(null) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
-
     val t: (String) -> String = { key -> AppStrings.text(language, key) }
 
     LaunchedEffect(Unit) {
@@ -114,66 +119,14 @@ fun WalletApp() {
         scope.launch { withContext(Dispatchers.IO) { store.save(updated) } }
     }
 
-    val screenshotPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        if (uris.isNotEmpty()) {
-            scope.launch {
-                val imported = withContext(Dispatchers.IO) {
-                    uris.map { uri ->
-                        val id = UUID.randomUUID().toString()
-                        val scan = runCatching { ImageImportProcessor.analyze(context, uri) }.getOrNull()
-                        val recognizedText = scan?.recognizedText.orEmpty()
-                        val suggestedBrand = BrandCatalog.detect(recognizedText)
-                        val firstUsefulLine = recognizedText.lineSequence()
-                            .map { it.trim() }
-                            .firstOrNull { it.length in 3..30 && it.count(Char::isDigit) < 3 }
-                        val suggestedName = suggestedBrand?.name ?: firstUsefulLine ?: t("imported_card")
-                        val code = scan?.barcodeValue ?: scan?.numberCandidate.orEmpty()
-                        LoyaltyCard(
-                            id = id,
-                            name = suggestedName,
-                            brand = suggestedBrand?.name.orEmpty(),
-                            barcodeValue = code,
-                            barcodeFormat = scan?.barcodeFormat?.ifBlank { "CODE_128" } ?: "CODE_128",
-                            colorArgb = suggestedBrand?.colorArgb ?: BrandCatalog.DEFAULT_COLOR,
-                            imageFile = store.copyImage(uri, id)
-                        )
-                    }
-                }
-
-                val merged = cards.toMutableList()
-                var added = 0
-                imported.forEach { incoming ->
-                    val duplicate = incoming.barcodeValue.isNotBlank() &&
-                        merged.any { it.barcodeValue == incoming.barcodeValue }
-                    if (!duplicate) {
-                        merged.add(incoming)
-                        added++
-                    } else {
-                        store.deleteImage(incoming.imageFile)
-                    }
-                }
-                persist(merged)
-                Toast.makeText(context, t("import_done").format(added), Toast.LENGTH_LONG).show()
-                imported.firstOrNull { it.barcodeValue.isBlank() }?.let {
-                    selectedCardId = it.id
-                    page = WalletPage.DETAIL
-                }
-            }
-        }
-    }
-
     val backupCreator = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                runCatching {
-                    withContext(Dispatchers.IO) { store.exportBackup(uri, cards) }
-                }.onSuccess {
-                    Toast.makeText(context, t("backup_done"), Toast.LENGTH_LONG).show()
-                }.onFailure {
-                    Toast.makeText(context, it.message ?: "Backup failed", Toast.LENGTH_LONG).show()
-                }
+                runCatching { withContext(Dispatchers.IO) { store.exportBackup(uri, cards) } }
+                    .onSuccess { Toast.makeText(context, t("backup_done"), Toast.LENGTH_LONG).show() }
+                    .onFailure { Toast.makeText(context, it.message ?: "Backup failed", Toast.LENGTH_LONG).show() }
             }
         }
     }
@@ -181,20 +134,18 @@ fun WalletApp() {
     val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                runCatching {
-                    withContext(Dispatchers.IO) { store.importBackup(uri) }
-                }.onSuccess { imported ->
-                    val merged = cards.toMutableList()
-                    imported.forEach { candidate ->
-                        val duplicate = candidate.barcodeValue.isNotBlank() &&
-                            merged.any { it.barcodeValue == candidate.barcodeValue }
-                        if (!duplicate && merged.none { it.id == candidate.id }) merged.add(candidate)
+                runCatching { withContext(Dispatchers.IO) { store.importBackup(uri) } }
+                    .onSuccess { imported ->
+                        val merged = cards.toMutableList()
+                        imported.forEach { candidate ->
+                            val duplicate = candidate.barcodeValue.isNotBlank() &&
+                                merged.any { it.barcodeValue == candidate.barcodeValue }
+                            if (!duplicate && merged.none { it.id == candidate.id }) merged.add(candidate)
+                        }
+                        persist(merged)
+                        Toast.makeText(context, t("restore_done"), Toast.LENGTH_LONG).show()
                     }
-                    persist(merged)
-                    Toast.makeText(context, t("restore_done"), Toast.LENGTH_LONG).show()
-                }.onFailure {
-                    Toast.makeText(context, it.message ?: "Restore failed", Toast.LENGTH_LONG).show()
-                }
+                    .onFailure { Toast.makeText(context, it.message ?: "Restore failed", Toast.LENGTH_LONG).show() }
             }
         }
     }
@@ -225,13 +176,12 @@ fun WalletApp() {
                 onSettings = { page = WalletPage.SETTINGS },
                 onAdd = { showAddOptions = true },
                 onCardClick = { card ->
-                    val updated = cards.map {
+                    persist(cards.map {
                         if (it.id == card.id) it.copy(
                             usageCount = it.usageCount + 1,
                             lastOpenedAt = System.currentTimeMillis()
                         ) else it
-                    }
-                    persist(updated)
+                    })
                     selectedCardId = card.id
                     page = WalletPage.DETAIL
                 },
@@ -242,10 +192,12 @@ fun WalletApp() {
         WalletPage.SETTINGS -> SettingsScreen(
             t = t,
             language = language,
+            darkMode = darkMode,
             onLanguageChange = {
                 language = it
                 preferences.edit().putString("language", it).apply()
             },
+            onDarkModeChange = onDarkModeChange,
             onBack = { page = WalletPage.HOME },
             onBackup = { backupCreator.launch(t("backup_name")) },
             onRestore = { backupPicker.launch(arrayOf("application/zip", "application/octet-stream")) }
@@ -276,7 +228,7 @@ fun WalletApp() {
             permissionText = t("camera_permission"),
             allowText = t("allow_camera"),
             onResult = { value, format ->
-                val base = editorCard ?: LoyaltyCard(name = "", brand = "")
+                val base = editorCard ?: LoyaltyCard(name = "")
                 editorCard = base.copy(barcodeValue = value, barcodeFormat = format)
                 showEditor = true
                 page = WalletPage.HOME
@@ -294,6 +246,7 @@ fun WalletApp() {
                     Button(
                         onClick = {
                             showAddOptions = false
+                            editorCard = LoyaltyCard(name = "")
                             page = WalletPage.SCANNER
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -301,23 +254,14 @@ fun WalletApp() {
                     OutlinedButton(
                         onClick = {
                             showAddOptions = false
-                            screenshotPicker.launch("image/*")
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(t("import_screenshots")) }
-                    OutlinedButton(
-                        onClick = {
-                            showAddOptions = false
                             editorCard = null
                             showEditor = true
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text(t("enter_manually")) }
+                    ) { Text(t("enter_card_code")) }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { showAddOptions = false }) { Text(t("cancel")) }
-            }
+            confirmButton = { TextButton(onClick = { showAddOptions = false }) { Text(t("cancel")) } }
         )
     }
 
@@ -329,12 +273,16 @@ fun WalletApp() {
                 showEditor = false
                 editorCard = null
             },
+            onPickLogo = { uri -> withContext(Dispatchers.IO) { store.copyLogo(uri) } },
+            onDeleteLogo = { store.deleteLogo(it) },
             onSave = { updated ->
-                val next = if (cards.any { it.id == updated.id }) {
+                val old = cards.firstOrNull { it.id == updated.id }
+                val next = if (old != null) {
                     cards.map { if (it.id == updated.id) updated else it }
                 } else {
                     cards + updated
                 }
+                if (old?.logoFile != null && old.logoFile != updated.logoFile) store.deleteLogo(old.logoFile)
                 persist(next)
                 showEditor = false
                 editorCard = null
@@ -356,6 +304,7 @@ fun WalletApp() {
                 TextButton(onClick = {
                     val toDelete = cards.firstOrNull { it.id == selectedCardId }
                     store.deleteImage(toDelete?.imageFile)
+                    store.deleteLogo(toDelete?.logoFile)
                     persist(cards.filterNot { it.id == selectedCardId })
                     showDeleteConfirmation = false
                     page = WalletPage.HOME
@@ -403,16 +352,8 @@ private fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(t("sort_by"), style = MaterialTheme.typography.labelLarge)
-                FilterChip(
-                    selected = !sortByUsage,
-                    onClick = { onSortChanged(false) },
-                    label = { Text(t("name")) }
-                )
-                FilterChip(
-                    selected = sortByUsage,
-                    onClick = { onSortChanged(true) },
-                    label = { Text(t("most_used")) }
-                )
+                FilterChip(selected = !sortByUsage, onClick = { onSortChanged(false) }, label = { Text(t("name")) })
+                FilterChip(selected = sortByUsage, onClick = { onSortChanged(true) }, label = { Text(t("most_used")) })
             }
 
             if (cards.isEmpty()) {
@@ -425,7 +366,7 @@ private fun HomeScreen(
                     Spacer(Modifier.height(14.dp))
                     Text(t("no_cards"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
-                    Text(t("empty_hint"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(t("empty_hint"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = onAdd) { Text(t("add_card")) }
                 }
@@ -458,20 +399,12 @@ private fun LoyaltyCardTile(card: LoyaltyCard, onClick: () -> Unit) {
             modifier = Modifier.fillMaxSize().padding(14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
-                Text(
-                    card.brand.ifBlank { card.name },
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (card.brand.isNotBlank() && card.name != card.brand) {
-                    Text(card.name, color = Color.White.copy(alpha = 0.88f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.SpaceBetween) {
+            CardFace(card, Modifier.weight(1f).fillMaxWidth(), compact = true)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Text(
                     card.barcodeValue.takeLast(4).padStart(if (card.barcodeValue.isBlank()) 0 else 4, '•'),
                     color = Color.White.copy(alpha = 0.9f),
@@ -483,12 +416,81 @@ private fun LoyaltyCardTile(card: LoyaltyCard, onClick: () -> Unit) {
     }
 }
 
+@Composable
+private fun CardFace(card: LoyaltyCard, modifier: Modifier = Modifier, compact: Boolean) {
+    val context = LocalContext.current
+    val logoBitmap by produceState<Bitmap?>(null, card.logoFile, card.name) {
+        value = withContext(Dispatchers.IO) { runCatching { loadCardLogo(context, card) }.getOrNull() }
+    }
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = if (logoBitmap == null) Arrangement.Center else Arrangement.SpaceEvenly
+    ) {
+        if (logoBitmap != null) {
+            Text(
+                card.name,
+                color = Color.White,
+                style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+            Image(
+                bitmap = logoBitmap!!.asImageBitmap(),
+                contentDescription = card.name + " logo",
+                modifier = Modifier.fillMaxWidth(if (compact) 0.78f else 0.62f).height(if (compact) 62.dp else 118.dp),
+                contentScale = ContentScale.Fit
+            )
+        } else {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    card.name,
+                    color = Color.White,
+                    style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge,
+                    fontSize = if (compact) 25.sp else 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+private fun loadCardLogo(context: Context, card: LoyaltyCard): Bitmap? {
+    val customLogo = card.logoFile
+        ?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,120}")) }
+        ?.let { File(context.filesDir, "card-logos/$it") }
+    if (customLogo?.isFile == true) decodeLogoBitmap(customLogo)?.let { return it }
+
+    val asset = BrandCatalog.forName(card.name)?.logoAsset ?: return null
+    val picture = SVG.getFromAsset(context.assets, "brands/$asset.svg").renderToPicture(512, 512)
+    return Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).also { bitmap ->
+        Canvas(bitmap).drawPicture(picture)
+    }
+}
+
+private fun decodeLogoBitmap(file: File): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / sample > 1200 || bounds.outHeight / sample > 1200) sample *= 2
+    return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsScreen(
     t: (String) -> String,
     language: String,
+    darkMode: Boolean,
     onLanguageChange: (String) -> Unit,
+    onDarkModeChange: (Boolean) -> Unit,
     onBack: () -> Unit,
     onBackup: () -> Unit,
     onRestore: () -> Unit
@@ -497,9 +499,7 @@ private fun SettingsScreen(
         topBar = {
             TopAppBar(
                 title = { Text(t("settings")) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = t("cancel")) }
-                }
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = t("cancel")) } }
             )
         }
     ) { padding ->
@@ -513,12 +513,20 @@ private fun SettingsScreen(
                 FilterChip(selected = language == "ro", onClick = { onLanguageChange("ro") }, label = { Text("Română") })
                 FilterChip(selected = language == "en", onClick = { onLanguageChange("en") }, label = { Text("English") })
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(t("dark_mode"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Switch(checked = darkMode, onCheckedChange = onDarkModeChange)
+            }
             Text(t("privacy_note"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = onBackup, modifier = Modifier.fillMaxWidth()) { Text(t("backup")) }
             OutlinedButton(onClick = onRestore, modifier = Modifier.fillMaxWidth()) { Text(t("restore")) }
             Spacer(Modifier.height(8.dp))
             Text(t("about"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text("Loyalty Cards · 0.1.0", style = MaterialTheme.typography.bodyMedium)
+            Text("Loyalty Cards · 0.2.0", style = MaterialTheme.typography.bodyMedium)
             Text(t("license_note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -526,30 +534,12 @@ private fun SettingsScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CardDetailScreen(
-    card: LoyaltyCard,
-    t: (String) -> String,
-    onBack: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val context = LocalContext.current
-    val importedImage by produceState<Bitmap?>(initialValue = null, card.imageFile) {
-        value = withContext(Dispatchers.IO) {
-            val name = card.imageFile?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,120}")) }
-            val image = name?.let { File(context.filesDir, "card-images/$it") }
-            if (image?.isFile == true) runCatching { BitmapFactory.decodeFile(image.absolutePath) }.getOrNull()
-            else null
-        }
-    }
-
+private fun CardDetailScreen(card: LoyaltyCard, t: (String) -> String, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(card.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = t("cancel")) }
-                },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = t("cancel")) } },
                 actions = {
                     IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = t("edit")) }
                     IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = t("delete")) }
@@ -563,34 +553,17 @@ private fun CardDetailScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = Color(card.colorArgb.toInt())) {
-                Column(modifier = Modifier.padding(22.dp)) {
-                    Text(card.brand.ifBlank { card.name }, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    if (card.brand.isNotBlank() && card.name != card.brand) {
-                        Text(card.name, color = Color.White.copy(alpha = 0.9f))
-                    }
-                    Spacer(Modifier.height(36.dp))
-                    Text(card.barcodeValue.takeLast(4), color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelLarge)
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CardFace(card, Modifier.fillMaxWidth().height(190.dp), compact = false)
+                    Text(card.barcodeValue.takeLast(4), color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelLarge, modifier = Modifier.align(Alignment.CenterHorizontally))
                 }
             }
-            importedImage?.let { bitmap ->
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = card.name,
-                    modifier = Modifier.fillMaxWidth().height(220.dp),
-                    contentScale = ContentScale.Fit
-                )
-            }
             if (card.barcodeValue.isNotBlank()) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Color.White,
-                    shape = RoundedCornerShape(16.dp),
-                    shadowElevation = 1.dp
-                ) {
+                Surface(modifier = Modifier.fillMaxWidth(), color = Color.White, shape = RoundedCornerShape(16.dp), shadowElevation = 1.dp) {
                     Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         BarcodeGraphic(card.barcodeValue, card.barcodeFormat)
                         Spacer(Modifier.height(12.dp))
-                        Text(card.barcodeValue, style = MaterialTheme.typography.titleMedium)
+                        Text(card.barcodeValue, style = MaterialTheme.typography.titleMedium, color = Color.Black)
                     }
                 }
             } else {
@@ -607,11 +580,7 @@ private fun CardDetailScreen(
 }
 
 @Composable
-private fun LanguageWelcome(
-    language: String,
-    onLanguageSelected: (String) -> Unit,
-    onContinue: () -> Unit
-) {
+private fun LanguageWelcome(language: String, onLanguageSelected: (String) -> Unit, onContinue: () -> Unit) {
     val t: (String) -> String = { key -> AppStrings.text(language, key) }
     Column(
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(28.dp),
@@ -625,12 +594,7 @@ private fun LanguageWelcome(
         Text(t("choose_language"), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(12.dp))
         listOf("hu" to "Magyar", "ro" to "Română", "en" to "English").forEach { (code, label) ->
-            FilterChip(
-                selected = language == code,
-                onClick = { onLanguageSelected(code) },
-                label = { Text(label) },
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-            )
+            FilterChip(selected = language == code, onClick = { onLanguageSelected(code) }, label = { Text(label) }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
         }
         Spacer(Modifier.height(24.dp))
         Button(onClick = onContinue, modifier = Modifier.fillMaxWidth()) { Text(t("continue")) }
@@ -642,103 +606,136 @@ private fun AddEditCardDialog(
     card: LoyaltyCard?,
     t: (String) -> String,
     onDismiss: () -> Unit,
+    onPickLogo: suspend (Uri) -> String?,
+    onDeleteLogo: (String?) -> Unit,
     onSave: (LoyaltyCard) -> Unit,
     onScan: (LoyaltyCard) -> Unit
 ) {
     var name by remember(card?.id) { mutableStateOf(card?.name.orEmpty()) }
-    var brand by remember(card?.id) { mutableStateOf(card?.brand.orEmpty()) }
     var barcode by remember(card?.id) { mutableStateOf(card?.barcodeValue.orEmpty()) }
     var format by remember(card?.id) { mutableStateOf(card?.barcodeFormat ?: "CODE_128") }
     var colorArgb by remember(card?.id) { mutableStateOf(card?.colorArgb ?: BrandCatalog.DEFAULT_COLOR) }
+    var logoFile by remember(card?.id) { mutableStateOf(card?.logoFile) }
+    var logoError by remember(card?.id) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val imported = runCatching { onPickLogo(uri) }.getOrNull()
+                if (imported != null) {
+                    if (logoFile != card?.logoFile) onDeleteLogo(logoFile)
+                    logoFile = imported
+                    logoError = false
+                } else {
+                    logoError = true
+                }
+            }
+        }
+    }
+
+    fun createDraft(): LoyaltyCard = LoyaltyCard(
+        id = card?.id ?: UUID.randomUUID().toString(),
+        name = name.trim(),
+        barcodeValue = barcode.trim(),
+        barcodeFormat = format,
+        colorArgb = colorArgb,
+        usageCount = card?.usageCount ?: 0,
+        createdAt = card?.createdAt ?: System.currentTimeMillis(),
+        lastOpenedAt = card?.lastOpenedAt ?: 0L,
+        logoFile = logoFile,
+        imageFile = card?.imageFile
+    )
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (card == null) t("add_card") else t("edit")) },
+        onDismissRequest = {
+            if (logoFile != card?.logoFile) onDeleteLogo(logoFile)
+            onDismiss()
+        },
+        title = { Text(if (card == null) t("enter_card_code") else t("edit")) },
         text = {
-            Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { value ->
+                        name = value
+                        BrandCatalog.forName(value)?.let { style -> colorArgb = style.colorArgb }
+                    },
                     label = { Text(t("card_name")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = brand,
-                    onValueChange = {
-                        brand = it
-                        BrandCatalog.forName(it)?.let { style -> colorArgb = style.colorArgb }
-                    },
-                    label = { Text(t("brand")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+
+                Text(t("popular_brands"), style = MaterialTheme.typography.labelLarge)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(BrandCatalog.romanianBrands, key = { it.name }) { brand ->
+                        FilterChip(
+                            selected = name.equals(brand.name, ignoreCase = true),
+                            onClick = {
+                                name = brand.name
+                                colorArgb = brand.colorArgb
+                                logoFile?.takeIf { it != card?.logoFile }?.let(onDeleteLogo)
+                                logoFile = null
+                            },
+                            label = { Text(brand.name) }
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = barcode,
                     onValueChange = { barcode = it },
-                    label = { Text(t("barcode_number")) },
+                    label = { Text(t("card_code")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedButton(
-                    onClick = {
-                        onScan(
-                            LoyaltyCard(
-                                id = card?.id ?: UUID.randomUUID().toString(),
-                                name = name.trim(),
-                                brand = brand.trim(),
-                                barcodeValue = barcode.trim(),
-                                barcodeFormat = format,
-                                colorArgb = colorArgb,
-                                usageCount = card?.usageCount ?: 0,
-                                createdAt = card?.createdAt ?: System.currentTimeMillis(),
-                                lastOpenedAt = card?.lastOpenedAt ?: 0L,
-                                imageFile = card?.imageFile
-                            )
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text(t("scan_card")) }
+
+                OutlinedButton(onClick = { onScan(createDraft()) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(t("scan_card"))
+                }
+
                 Text(t("color"), style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BrandCatalog.colors().forEach { color ->
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(BrandCatalog.colors(), key = { it }) { color ->
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(Color(color.toInt()))
+                                .then(
+                                    if (colorArgb == color) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                    else Modifier
+                                )
                                 .clickable { colorArgb = color }
                         )
                     }
                 }
+
+                Text(t("logo_auto_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(onClick = { logoPicker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (logoFile == null) t("choose_logo") else t("change_logo"))
+                }
+                if (logoFile != null) {
+                    TextButton(onClick = {
+                        onDeleteLogo(logoFile)
+                        logoFile = null
+                    }) { Text(t("remove_logo")) }
+                }
+                if (logoError) {
+                    Text(t("logo_error"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
             }
         },
         confirmButton = {
-            TextButton(
-                enabled = name.isNotBlank() && (barcode.isNotBlank() || card?.imageFile != null),
-                onClick = {
-                    onSave(
-                        LoyaltyCard(
-                            id = card?.id ?: UUID.randomUUID().toString(),
-                            name = name.trim(),
-                            brand = brand.trim(),
-                            barcodeValue = barcode.trim(),
-                            barcodeFormat = format,
-                            colorArgb = colorArgb,
-                            usageCount = card?.usageCount ?: 0,
-                            createdAt = card?.createdAt ?: System.currentTimeMillis(),
-                            lastOpenedAt = card?.lastOpenedAt ?: 0L,
-                            imageFile = card?.imageFile
-                        )
-                    )
-                }
-            ) { Text(t("save")) }
+            TextButton(enabled = name.isNotBlank() && barcode.isNotBlank(), onClick = { onSave(createDraft()) }) {
+                Text(t("save"))
+            }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(t("cancel")) }
+            TextButton(onClick = {
+                if (logoFile != card?.logoFile) onDeleteLogo(logoFile)
+                onDismiss()
+            }) { Text(t("cancel")) }
         }
     )
 }

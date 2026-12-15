@@ -21,6 +21,19 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Prepare persistent debug signing key (optional)
+        if: ${{ secrets.LOYALTY_DEBUG_KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.LOYALTY_DEBUG_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.LOYALTY_DEBUG_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.LOYALTY_DEBUG_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.LOYALTY_DEBUG_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/loyalty-debug.keystore"
+          echo "LOYALTY_DEBUG_KEYSTORE=$RUNNER_TEMP/loyalty-debug.keystore" >> "$GITHUB_ENV"
+          echo "LOYALTY_DEBUG_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "LOYALTY_DEBUG_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "LOYALTY_DEBUG_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
